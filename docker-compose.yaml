@@ -1,0 +1,31 @@
+version: "3.9"
+
+services:
+  vector:
+    image: timberio/vector:latest-alpine
+    container_name: vector
+    restart: unless-stopped
+    networks:
+      - internal_net
+    environment:
+      # OpenObserve credentials (same as in your docker-compose on VM Réseaux)
+      USER: admin@nailloux.lan
+      PASSWORD: SuperStrongPassword123
+      O2_HOST: monitoring.nailloux.lan
+      O2_PORT: 80
+    volumes:
+      - ./config/vector.yml:/etc/vector/vector.yml:ro
+      - /var/log:/var/log:ro
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["--config", "/etc/vector/vector.yml"]
+    ports:
+      - "9100:9100"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:9100/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+networks:
+  internal_net:
+    driver: bridge

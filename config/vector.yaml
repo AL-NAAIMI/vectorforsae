@@ -1,0 +1,91 @@
+api:
+  enabled: true
+  address: "0.0.0.0:9100"
+
+sources:
+  files:
+    type: file
+    include:
+      - "/var/log/syslog"
+      - "/var/log/auth.log"
+    ignore_older_secs: 86400        # ignore fichiers plus vieux que 1 jour
+    read_from: beginning
+    multiline:
+      start_pattern: "^[^\\s]"
+      mode: "continue_through"
+      condition_pattern: "^\\s"
+      timeout_ms: 1000
+    max_line_bytes: 32768
+    max_size: 1073741824            # 1 Go
+
+  docker_logs:
+    type: docker_logs
+    auto_partial_merge: true
+    multiline:
+      start_pattern: "^[^\\s]"
+      mode: "continue_through"
+      condition_pattern: "^\\s"
+      timeout_ms: 1000
+
+transforms:
+  add_labels:
+    type: remap
+    inputs: [files, docker_logs]
+    source: |-
+      .labels.host = get_hostname!()
+      if exists(.container.name) {
+        .labels.service_name = .container.name
+        .labels.container = .container.name
+      }
+      if exists(.container.image) { .labels.image = .container.image }
+
+  router:
+    type: route
+    inputs: [add_labels]
+    route:
+      auth_log: '.file == "/var/log/auth.log"'
+      syslog: '.file == "/var/log/syslog"'
+      docker_logs: '.source_type == "docker_logs"'
+
+  keep_docker_fields:
+    type: remap
+    inputs: [router.docker_logs]
+    source: |-
+      .out = {}
+      .out.container_name = .container_name
+      .out.image = .image
+      .out.message = .message
+      .out.timestamp = .timestamp
+      .out.stream = .stream
+      .out.labels = .labels
+      . = .out
+
+  merge_all:
+    type: merge
+    inputs: [router.auth_log, router.syslog, keep_docker_fields]
+
+sinks:
+  openobserve_all:
+    type: http
+    inputs: [merge_all]
+    uri: "http://monitoring.nailloux.lan/api/default/default/_json"
+    method: post
+    auth:
+      strategy: "basic"
+      user: "admin@nailloux.lan"
+      password: "SuperStrongPassword123"
+    compression: "gzip"
+    encoding:
+      codec: "json"
+      timestamp_format: "rfc3339"
+    request:
+      in_flight_limit: 10
+      timeout_secs: 10
+      retry_attempts: 10
+      retry_backoff_secs: 5
+    buffer:
+      type: disk
+      max_size: 1073741824
+      when_full: block
+    healthcheck:
+      enabled: true
